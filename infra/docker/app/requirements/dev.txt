@@ -1,4 +1,8 @@
 -r base.txt
+# Pin fastapi-cli: fastapi==0.111.0 leaves it unpinned, and newer releases
+# (e.g. 0.0.28) no longer install the `fastapi` console script that the
+# docker-compose `command: fastapi dev` relies on.
+fastapi-cli==0.0.5
 fastapi-debug-toolbar==0.6.3
 pytest==8.2.2
 pytest-cov==5.0.0
