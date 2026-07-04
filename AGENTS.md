@@ -3,44 +3,53 @@
 ## Cursor Cloud specific instructions
 
 This repo is the TechTrain "Python Backend Railway (初級編)" training project: a FastAPI + MySQL
-TODO REST API that a learner builds up across "stations" (`tests/test_station01.py` … `test_station18.py`).
-See `README.md` for the overall project description and `docker-compose.yml` / `pyproject.toml` /
-`alembic.ini` for the standard commands.
+TODO REST API built up across "stations" (`tests/test_station01.py` … `test_station18.py`).
+See `README.md`, `docker-compose.yml`, `pyproject.toml`, and `alembic.ini` for the standard commands.
 
-### Environment model: native (not Docker) in Cursor Cloud
-The project is normally run via `docker compose`, but **Docker Hub image pulls are blocked by egress**
-in this environment (blob downloads from AWS S3 get `connection reset`). So the dev environment here is
-set up **natively**: system Python 3.12 + a project `.venv`, and an apt-installed local MySQL 8 server.
-Do not rely on `docker compose up` here.
+### Services (run via `docker compose`)
+- **app** — FastAPI (Uvicorn dev server) on port **18008**, command `fastapi dev main.py`.
+- **db** — MySQL 8 on host port **23306** (→ container 3306). `initdb.d/init.sql` creates the
+  `python_be_syokyu` (app) and `python_be_syokyu_test` (pytest) databases + the `dev`/`dev` user.
+- **adminer** — DB web UI on port **38080** (optional; log in with Server `db`, user `dev`, pass `dev`).
 
-### Services
-- **MySQL 8** — apt-installed, runs as a local service. The `dev`/`dev` user and the
-  `python_be_syokyu` (app) and `python_be_syokyu_test` (pytest) databases already exist
-  (they mirror `infra/docker/db/initdb.d/init.sql`, which itself only runs inside the Docker `db` container).
-- **FastAPI app** (Uvicorn dev server) on port `18008`.
+### Per-session startup
+Docker is used but the daemon is **not** auto-started (no systemd). `/etc/docker/daemon.json` is already
+configured for this VM (`fuse-overlayfs`, `containerd-snapshotter: false`) and `iptables` is set to legacy.
+1. Start the daemon: `sudo dockerd` (run it in a background/tmux session; it must stay running).
+2. Bring up the stack from the repo root: `sudo docker compose up -d` (all `docker`/`compose`
+   commands need `sudo` here — the `ubuntu` user is not in the `docker` group).
+3. Apply migrations **before running tests** (conftest does not create tables). `alembic.ini` lives at
+   the mounted repo root, but the container WORKDIR is `.../app`, so pass `-w`:
+   - `sudo docker compose exec -w /opt/python-be-syokyu-app app alembic upgrade head`
+   - test DB: `sudo docker compose exec -w /opt/python-be-syokyu-app -e DB_NAME=python_be_syokyu_test app alembic upgrade head`
 
-### Per-session startup (systemd is NOT available)
-- Start MySQL: `sudo service mysql start` (it is not auto-started on boot).
-- **`DB_HOST` must be `127.0.0.1:3306`** when running natively. The committed `.env` / `.env.sample`
-  use `db:3306`, which is only the Docker-network hostname and will NOT resolve outside `docker compose`.
-- Required env vars for the app / alembic:
-  `DB_USER=dev DB_PASS=dev DB_NAME=python_be_syokyu DB_HOST=127.0.0.1:3306`.
+### Test / lint / run (inside the app container)
+- Run app: it's already the container command (`fastapi dev`); reachable at `http://localhost:18008`.
+- Tests: `sudo docker compose exec -w /opt/python-be-syokyu-app app pytest`.
+  **Baseline is ~14 passed / 27 failed** — expected: stations 02–18 endpoints are intentionally
+  unimplemented until the learner builds them. `pyproject.toml` `[tool.pytest_env]` forces
+  `DB_NAME=python_be_syokyu_test` for pytest.
+- Lint: `ruff` is NOT a project dependency (it's a VSCode extension). Run it from the host `.venv`
+  (created by the update script): `.venv/bin/ruff check .`. Baseline reports pre-existing findings.
 
-### Run / migrate / test / lint
-- Migrations (must be applied before tests — `tests/conftest.py` does not create tables):
-  `.venv/bin/alembic upgrade head`. Run once per database, e.g. also with `DB_NAME=python_be_syokyu_test`.
-- Run the app (there is **no `fastapi` console script** installed, so use uvicorn — it is the
-  equivalent of `fastapi dev`):
-  `.venv/bin/uvicorn app.main:app --reload --port 18008 --host 0.0.0.0`
-- Tests: `.venv/bin/pytest`. `pyproject.toml` `[tool.pytest_env]` already forces
-  `DB_NAME=python_be_syokyu_test`, but you still must export `DB_USER`/`DB_PASS`/`DB_HOST`.
-  **Baseline is ~14 passed / 27 failed** — that is expected: stations 02–18 endpoints are intentionally
-  unimplemented until the learner builds them, so those tests fail against the base code. A healthy
-  environment still runs all tests and connects to MySQL.
-- Lint: `.venv/bin/ruff check .` — `ruff` is NOT in the requirements files (it is used as a VSCode
-  extension); it is installed into `.venv` by the update script. Baseline reports pre-existing findings.
+### Egress caveats (important in Cursor Cloud)
+- **Docker Hub image blobs (AWS S3) and `deb.debian.org` are blocked** unless explicitly allowlisted,
+  and allowlist changes only apply to **freshly booted** sessions. If `docker compose build` fails with
+  `connection reset` (image pull) or `404 ... Release file` (apt), use the reliable fallback:
+  pull the bases from **AWS ECR Public** (not blocked) and tag them to the Hub names the Dockerfiles
+  expect, so the build/up uses them locally:
+  - `docker pull public.ecr.aws/docker/library/python:3.12-slim-bullseye && docker tag ... python:3.12-slim-bullseye`
+  - `docker pull public.ecr.aws/docker/library/mysql:8 && docker tag ... mysql:8`
+  - `docker pull public.ecr.aws/docker/library/adminer:latest && docker tag ... adminer:latest`
+- The `app` Dockerfile's `apt-get install gcc libmariadb-dev` step needs `deb.debian.org`. Those build
+  tools are **not actually required** (all Python deps ship manylinux wheels); they only matter for the
+  unmodified `docker compose build`, which needs `deb.debian.org` reachable.
+- **Swagger UI at `/docs` renders blank** — it loads `swagger-ui-dist` from `cdn.jsdelivr.net`, which is
+  egress-blocked. Exercise the API with `curl` or inspect `/openapi.json` (served locally) instead.
 
-### Gotchas
-- **Swagger UI at `/docs` renders blank** in this environment because it fetches `swagger-ui-dist`
-  from `cdn.jsdelivr.net`, which is blocked by egress. Exercise the API with `curl`, or inspect
-  `/openapi.json` (served locally) instead.
+### `fastapi dev` / fastapi-cli note
+`fastapi==0.111.0` leaves `fastapi-cli` unpinned; newer releases (e.g. 0.0.28) ship an empty
+`console_scripts`, so the `fastapi` command disappears and the compose `command: fastapi dev` fails
+with `executable file not found`. `infra/docker/app/requirements/dev.txt` therefore pins
+`fastapi-cli==0.0.5`. (If ever running natively without that pin, use
+`.venv/bin/uvicorn app.main:app --reload --port 18008 --host 0.0.0.0` instead.)
