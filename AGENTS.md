@@ -36,21 +36,6 @@ configured for this VM (`fuse-overlayfs`, `containerd-snapshotter: false`) and `
 - Lint: `ruff` is NOT a project dependency (it's a VSCode extension). Run it from the host `.venv`
   (created by the update script): `.venv/bin/ruff check .`. Baseline reports pre-existing findings.
 
-### Egress caveats (important in Cursor Cloud)
-- **Docker Hub image blobs (AWS S3) and `deb.debian.org` are blocked** unless explicitly allowlisted,
-  and allowlist changes only apply to **freshly booted** sessions. If `docker compose build` fails with
-  `connection reset` (image pull) or `404 ... Release file` (apt), use the reliable fallback:
-  pull the bases from **AWS ECR Public** (not blocked) and tag them to the Hub names the Dockerfiles
-  expect, so the build/up uses them locally:
-  - `docker pull public.ecr.aws/docker/library/python:3.12-slim-bullseye && docker tag ... python:3.12-slim-bullseye`
-  - `docker pull public.ecr.aws/docker/library/mysql:8 && docker tag ... mysql:8`
-  - `docker pull public.ecr.aws/docker/library/adminer:latest && docker tag ... adminer:latest`
-- The `app` Dockerfile's `apt-get install gcc libmariadb-dev` step needs `deb.debian.org`. Those build
-  tools are **not actually required** (all Python deps ship manylinux wheels); they only matter for the
-  unmodified `docker compose build`, which needs `deb.debian.org` reachable.
-- **Swagger UI at `/docs` renders blank** — it loads `swagger-ui-dist` from `cdn.jsdelivr.net`, which is
-  egress-blocked. Exercise the API with `curl` or inspect `/openapi.json` (served locally) instead.
-
 ### `fastapi dev` / fastapi-cli note
 `fastapi==0.111.0` leaves `fastapi-cli` unpinned; newer releases (e.g. 0.0.28) ship an empty
 `console_scripts`, so the `fastapi` command disappears and the compose `command: fastapi dev` fails
