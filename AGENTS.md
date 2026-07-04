@@ -15,10 +15,14 @@ See `README.md`, `docker-compose.yml`, `pyproject.toml`, and `alembic.ini` for t
 ### Per-session startup
 Docker is used but the daemon is **not** auto-started (no systemd). `/etc/docker/daemon.json` is already
 configured for this VM (`fuse-overlayfs`, `containerd-snapshotter: false`) and `iptables` is set to legacy.
-1. Start the daemon: `sudo dockerd` (run it in a background/tmux session; it must stay running).
-2. Bring up the stack from the repo root: `sudo docker compose up -d` (all `docker`/`compose`
-   commands need `sudo` here — the `ubuntu` user is not in the `docker` group).
-3. Apply migrations **before running tests** (conftest does not create tables). `alembic.ini` lives at
+1. Create the env file (required — `docker-compose.yml` reads `${DB_USER}`/`${DB_PASS}`/`${DB_NAME}`/`${DB_HOST}`
+   from it, and `.env` is gitignored so it may be absent on a fresh checkout): `cp -n .env.sample .env`.
+2. Start the daemon: `sudo dockerd` (run it in a background/tmux session; it must stay running).
+3. Bring up the stack from the repo root: `sudo docker compose up -d` (all `docker`/`compose`
+   commands need `sudo` here — the `ubuntu` user is not in the `docker` group). The DB credentials
+   (`dev`/`dev`) and DB names come from `.env` and are injected into the containers, so the
+   `exec` commands below are self-contained and need no manual `export`.
+4. Apply migrations **before running tests** (conftest does not create tables). `alembic.ini` lives at
    the mounted repo root, but the container WORKDIR is `.../app`, so pass `-w`:
    - `sudo docker compose exec -w /opt/python-be-syokyu-app app alembic upgrade head`
    - test DB: `sudo docker compose exec -w /opt/python-be-syokyu-app -e DB_NAME=python_be_syokyu_test app alembic upgrade head`
